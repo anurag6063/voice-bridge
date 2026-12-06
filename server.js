@@ -12,7 +12,7 @@ const wss = new WebSocketServer({ server, path: '/vobiz-stream' });
 
 const PORT = Number(process.env.PORT || 8080);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'models/gemini-4-live';
+const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'models/gemini-2.0-flash-live-001';
 const GEMINI_VOICE_NAME = process.env.GEMINI_VOICE_NAME || 'Aoede';
 const RELAY_OWNER_NAME = process.env.RELAY_OWNER_NAME || 'Alex';
 
