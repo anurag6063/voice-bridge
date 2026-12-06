@@ -12,12 +12,12 @@ const wss = new WebSocketServer({ server, path: '/vobiz-stream' });
 
 const PORT = Number(process.env.PORT || 8080);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'models/gemini-2.0-flash-live-001';
+const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'models/gemini-2.0-flash';
 const GEMINI_VOICE_NAME = process.env.GEMINI_VOICE_NAME || 'Aoede';
 const RELAY_OWNER_NAME = process.env.RELAY_OWNER_NAME || 'Alex';
 
 const GEMINI_WS_HOST = 'generativelanguage.googleapis.com';
-const GEMINI_WS_URL = `wss://${GEMINI_WS_HOST}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${GEMINI_API_KEY}`;
+const GEMINI_WS_URL = `wss://${GEMINI_WS_HOST}/v1beta/models/${encodeURIComponent(GEMINI_LIVE_MODEL)}:BidiGenerateContent?key=${GEMINI_API_KEY}&alt=ws`;
 
 // Cache pre-flight call context sent by the Relay Android app before forwarding
 const preflightContexts = new Map();
