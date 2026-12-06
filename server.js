@@ -12,13 +12,14 @@ const wss = new WebSocketServer({ server, path: '/vobiz-stream' });
 
 const PORT = Number(process.env.PORT || 8080);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const rawModel = process.env.GEMINI_LIVE_MODEL || 'models/gemini-2.0-flash-exp';
+const rawModel = process.env.GEMINI_LIVE_MODEL || 'models/gemini-2.5-flash-native-audio-latest';
 const GEMINI_LIVE_MODEL = rawModel.startsWith('models/') ? rawModel : `models/${rawModel}`;
 const GEMINI_VOICE_NAME = process.env.GEMINI_VOICE_NAME || 'Aoede';
 const RELAY_OWNER_NAME = process.env.RELAY_OWNER_NAME || 'Alex';
+const GEMINI_API_VERSION = process.env.GEMINI_API_VERSION || 'v1beta';
 
 const GEMINI_WS_HOST = 'generativelanguage.googleapis.com';
-const GEMINI_WS_URL = `wss://${GEMINI_WS_HOST}/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${GEMINI_API_KEY}`;
+const GEMINI_WS_URL = `wss://${GEMINI_WS_HOST}/ws/google.ai.generativelanguage.${GEMINI_API_VERSION}.GenerativeService.BidiGenerateContent?key=${GEMINI_API_KEY}`;
 
 // Cache pre-flight call context sent by the Relay Android app before forwarding
 const preflightContexts = new Map();
@@ -106,6 +107,149 @@ app.get('/health', (_req, res) => {
     service: 'relay-vobiz-bridge',
     geminiConfigured: Boolean(GEMINI_API_KEY),
     model: GEMINI_LIVE_MODEL
+  });
+});
+
+// Endpoint to list all models and specifically models that support bidiGenerateContent
+app.get('/models', async (_req, res) => {
+  if (!GEMINI_API_KEY) {
+    return res.status(500).json({ error: 'GEMINI_API_KEY is not set in environment variables' });
+  }
+  try {
+    let allModels = [];
+    let pageToken = '';
+    let pageCount = 0;
+
+    do {
+      pageCount++;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${GEMINI_API_KEY}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      const response = await fetch(url);
+      const data = await response.json();
+      if (data.error) {
+        return res.status(400).json({ error: data.error });
+      }
+      if (Array.isArray(data.models)) {
+        allModels = allModels.concat(data.models);
+      }
+      pageToken = data.nextPageToken || '';
+    } while (pageToken && pageCount < 10);
+
+    const bidiModels = allModels.filter(m =>
+      Array.isArray(m.supportedGenerationMethods) &&
+      m.supportedGenerationMethods.includes('bidiGenerateContent')
+    );
+
+    res.json({
+      configuredActiveModel: GEMINI_LIVE_MODEL,
+      bidiSupportedModelNames: bidiModels.map(m => m.name),
+      bidiSupportedDetails: bidiModels.map(m => ({
+        name: m.name,
+        displayName: m.displayName,
+        description: m.description,
+        methods: m.supportedGenerationMethods
+      })),
+      totalModelsFound: allModels.length
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Test WebSocket handshake and setupComplete with Gemini Live API directly
+app.get('/test-gemini', (req, res) => {
+  if (!GEMINI_API_KEY) {
+    return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY is not set' });
+  }
+
+  const testModel = req.query.model || GEMINI_LIVE_MODEL;
+  const testApiVersion = req.query.version || GEMINI_API_VERSION;
+  const wsUrl = `wss://${GEMINI_WS_HOST}/ws/google.ai.generativelanguage.${testApiVersion}.GenerativeService.BidiGenerateContent?key=${GEMINI_API_KEY}`;
+
+  console.log(`[Test-Gemini] Testing live WebSocket with model=${testModel}, version=${testApiVersion}`);
+
+  let resolved = false;
+  const testWs = new WebSocket(wsUrl);
+
+  const timer = setTimeout(() => {
+    if (!resolved) {
+      resolved = true;
+      try { testWs.close(); } catch {}
+      res.status(504).json({ ok: false, error: 'Timeout waiting for Gemini setupComplete (10s)' });
+    }
+  }, 10000);
+
+  testWs.on('open', () => {
+    const setup = {
+      setup: {
+        model: testModel,
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: GEMINI_VOICE_NAME }
+            }
+          }
+        }
+      }
+    };
+    testWs.send(JSON.stringify(setup));
+  });
+
+  testWs.on('message', (raw) => {
+    try {
+      const parsed = JSON.parse(raw.toString());
+      if (parsed.setupComplete && !resolved) {
+        resolved = true;
+        clearTimeout(timer);
+        testWs.close();
+        return res.json({
+          ok: true,
+          status: 'SUCCESS',
+          message: 'Gemini Live WebSocket connected and setupComplete acknowledged!',
+          testedModel: testModel,
+          apiVersion: testApiVersion
+        });
+      }
+      if (parsed.error && !resolved) {
+        resolved = true;
+        clearTimeout(timer);
+        testWs.close();
+        return res.status(400).json({
+          ok: false,
+          status: 'SETUP_ERROR',
+          error: parsed.error,
+          testedModel: testModel
+        });
+      }
+    } catch {}
+  });
+
+  testWs.on('close', (code, reason) => {
+    if (!resolved) {
+      resolved = true;
+      clearTimeout(timer);
+      res.status(400).json({
+        ok: false,
+        status: 'DISCONNECTED',
+        code,
+        reason: reason.toString(),
+        testedModel: testModel,
+        apiVersion: testApiVersion
+      });
+    }
+  });
+
+  testWs.on('error', (err) => {
+    if (!resolved) {
+      resolved = true;
+      clearTimeout(timer);
+      res.status(500).json({
+        ok: false,
+        status: 'WS_ERROR',
+        error: err.message,
+        testedModel: testModel
+      });
+    }
   });
 });
 
